@@ -36,6 +36,10 @@
   .msg { font-size:14px; font-weight:700; min-height:1.2em; }
   .msg.err { color:var(--red); } .msg.ok { color:var(--green); }
   .xlsx { display:grid; gap:6px; padding-top:14px; border-top:1px solid var(--line); }
+  .verify-row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  #verifyBtn { height:46px; border:1.5px solid var(--green); border-radius:12px; background:var(--green); color:#fff;
+               font-size:16px; font-weight:800; cursor:pointer; font-family:inherit; }
+  #verifyBtn:disabled { background:#94a3b8; border-color:#94a3b8; cursor:default; }
   #xlsxBtn { display:flex; align-items:center; justify-content:center; height:46px; border:1.5px solid var(--green); border-radius:12px;
              color:var(--green); background:#fff; font-size:16px; font-weight:800; cursor:pointer; font-family:inherit; }
   #xlsxBtn:disabled { color:#94a3b8; border-color:var(--line); cursor:default; }
@@ -72,7 +76,10 @@
     </dl>
     <div class="log" id="lastLog"></div>
     <div class="xlsx">
-      <button id="xlsxBtn" disabled>가격검증 엑셀 받기</button>
+      <div class="verify-row">
+        <button id="verifyBtn" disabled>가격검증하기</button>
+        <button id="xlsxBtn" disabled>가격검증 엑셀 받기</button>
+      </div>
       <small id="xlsxInfo">-</small>
     </div>
   </main>
@@ -154,15 +161,19 @@
     $("keyRow").hidden = true;
     $("dot").className = "dot on";
     $("connText").textContent = "연결됨 · " + host + (base.includes("trycloudflare.com") ? " (사무실 밖)" : "");
+    const verifying = s.running && s.source === "verify";
     $("collectBtn").disabled = s.running || busyClick;
-    $("collectBtn").textContent = s.running ? "수집 중..." : "수집하기";
+    $("collectBtn").textContent = s.running && !verifying ? "수집 중..." : "수집하기";
+    $("verifyBtn").disabled = s.running || busyClick;
+    $("verifyBtn").textContent = verifying ? "검증 중..." : "가격검증하기";
     $("stateBox").className = "state" + (s.running ? " running" : "");
     if (s.running) {
       const c = s.current;
-      $("stateLabel").textContent = (s.sourceLabel ? s.sourceLabel + " " : "") + "수집 중";
-      $("stateText").textContent = c ? c.name + " (" + c.index + "/" + c.total + ")" : "준비 중";
-      $("bar").hidden = !c;
-      if (c) $("barFill").style.width = Math.round((c.index - 1) / c.total * 100) + "%";
+      const counted = c && c.total > 0;
+      $("stateLabel").textContent = verifying ? "가격검증 중" : (s.sourceLabel ? s.sourceLabel + " " : "") + "수집 중";
+      $("stateText").textContent = c ? c.name + (counted ? " (" + c.index + "/" + c.total + ")" : "") : "준비 중";
+      $("bar").hidden = !counted;
+      if (counted) $("barFill").style.width = Math.round((verifying ? c.index : c.index - 1) / c.total * 100) + "%";
     } else {
       $("stateLabel").textContent = "상태";
       $("stateText").textContent = "대기 중";
@@ -171,7 +182,8 @@
     $("products").textContent = (s.productCount || 0).toLocaleString() + "개";
     const r = s.lastRun;
     $("lastRun").textContent = r
-      ? time(r.startedAt, true) + " · " + (r.collected || 0) + "개" + (r.verified ? " · 확인필요 " + r.mismatchCount + "개" : "") + (r.error ? " · " + r.error : "")
+      ? time(r.startedAt, true) + " · " + (r.source === "verify" ? "가격검증" : (r.collected || 0) + "개")
+        + (r.verified ? " · 확인필요 " + r.mismatchCount + "개" : "") + (r.error ? " · " + r.error : "")
       : "-";
     $("nextRun").textContent = s.schedule && s.schedule.enabled && s.schedule.nextRun ? time(s.schedule.nextRun, true) : "예약 꺼짐";
     $("lastLog").textContent = s.lastLog || "";
@@ -182,6 +194,7 @@
   function disableAll() {
     $("collectBtn").disabled = true;
     $("collectBtn").textContent = "수집하기";
+    $("verifyBtn").disabled = true;
     $("xlsxBtn").disabled = true;
   }
 
@@ -223,22 +236,26 @@
     }
   }
 
-  $("collectBtn").onclick = async () => {
+  // 수집하기 / 가격검증하기 (가격검증은 수집 없이 지금 수집값 + 다나와로 검증)
+  async function startJob(path, okText) {
     busyClick = true;
     $("collectBtn").disabled = true;
+    $("verifyBtn").disabled = true;
     $("msg").className = "msg"; $("msg").textContent = "요청 보내는 중...";
     try {
-      const res = await call("/api/collect", { method: "POST", headers: { "x-mpc": "1" } });
+      const res = await call(path, { method: "POST", headers: { "x-mpc": "1" } });
       const body = await res.json().catch(() => ({}));
       $("msg").className = "msg " + (res.ok ? "ok" : "err");
-      $("msg").textContent = body.message || (res.ok ? "수집을 시작했습니다." : "시작하지 못했습니다.");
+      $("msg").textContent = body.message || (res.ok ? okText : "시작하지 못했습니다.");
     } catch (e) {
       $("msg").className = "msg err"; $("msg").textContent = "앱에 연결하지 못했습니다.";
     } finally {
       busyClick = false;
       poll();
     }
-  };
+  }
+  $("collectBtn").onclick = () => startJob("/api/collect", "수집을 시작했습니다.");
+  $("verifyBtn").onclick = () => startJob("/api/verify", "가격검증을 시작했습니다.");
 
   // 엑셀 받기: 키를 헤더로 보내야 해서 링크 대신 받아서 저장
   $("xlsxBtn").onclick = async () => {
