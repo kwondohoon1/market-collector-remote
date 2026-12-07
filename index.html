@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>마켓 가격수집기 · 원격 수집</title>
+<style>
+  :root { --ink:#18202f; --muted:#687386; --line:#dfe5ed; --blue:#2563eb; --green:#0f9f6e; --red:#dc2626; --amber:#d97706; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:start center; padding:28px 16px; background:#eef3f8; color:var(--ink);
+         font-family:"Segoe UI","Noto Sans KR","Apple SD Gothic Neo",Arial,sans-serif; }
+  .card { width:100%; max-width:440px; background:#fff; border:1px solid var(--line); border-radius:14px; box-shadow:0 18px 48px rgba(34,48,74,.1); overflow:hidden; }
+  header { padding:20px 22px 14px; border-bottom:1px solid var(--line); }
+  header small { color:var(--blue); font-weight:800; font-size:12px; }
+  header h1 { margin:4px 0 0; font-size:21px; }
+  .addr { display:flex; gap:6px; padding:14px 22px 0; }
+  .addr input { flex:1; min-width:0; height:38px; padding:0 10px; border:1px solid var(--line); border-radius:8px; font-size:14px; }
+  .addr button { height:38px; padding:0 12px; border:1px solid var(--line); border-radius:8px; background:#fff; font-weight:700; cursor:pointer; }
+  #keyRow input { letter-spacing:.15em; font-weight:700; }
+  #keyRow button { background:var(--blue); border-color:var(--blue); color:#fff; }
+  main { padding:18px 22px 22px; display:grid; gap:14px; }
+  .conn { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); }
+  .dot { width:9px; height:9px; border-radius:50%; background:#cbd5e1; flex:none; }
+  .dot.on { background:var(--green); } .dot.off { background:var(--red); } .dot.key { background:var(--amber); }
+  #collectBtn { height:58px; border:0; border-radius:12px; background:var(--blue); color:#fff; font-size:19px; font-weight:800; cursor:pointer; }
+  #collectBtn:disabled { background:#94a3b8; cursor:default; }
+  .state { padding:14px 16px; border:1px solid var(--line); border-radius:10px; background:#f5f8fb; display:grid; gap:4px; }
+  .state strong { font-size:17px; }
+  .state.running { border-color:#fcd34d; background:#fffbeb; }
+  .bar { height:6px; border-radius:99px; background:#e2e8f0; overflow:hidden; margin-top:6px; }
+  .bar i { display:block; height:100%; width:0; background:var(--amber); transition:width .3s; }
+  dl { margin:0; display:grid; grid-template-columns:auto 1fr; gap:8px 14px; font-size:14px; }
+  dt { color:var(--muted); font-weight:700; } dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
+  .log { font-size:12px; color:var(--muted); word-break:break-all; min-height:1em; }
+  .msg { font-size:14px; font-weight:700; min-height:1.2em; }
+  .msg.err { color:var(--red); } .msg.ok { color:var(--green); }
+  .xlsx { display:grid; gap:6px; padding-top:14px; border-top:1px solid var(--line); }
+  #xlsxBtn { display:flex; align-items:center; justify-content:center; height:46px; border:1.5px solid var(--green); border-radius:12px;
+             color:var(--green); background:#fff; font-size:16px; font-weight:800; cursor:pointer; font-family:inherit; }
+  #xlsxBtn:disabled { color:#94a3b8; border-color:var(--line); cursor:default; }
+  .xlsx small { color:var(--muted); font-size:12px; text-align:center; }
+</style>
+</head>
+<body>
+<div class="card">
+  <header>
+    <small>Market Price Collector</small>
+    <h1>원격 수집</h1>
+  </header>
+  <div class="addr" id="addrRow" hidden>
+    <input id="addr" placeholder="http://PC주소:5088" spellcheck="false">
+    <button id="saveAddr">연결</button>
+  </div>
+  <div class="addr" id="keyRow" hidden>
+    <input id="keyInput" type="password" inputmode="numeric" autocomplete="current-password" placeholder="접속키">
+    <button id="keyBtn">확인</button>
+  </div>
+  <main>
+    <div class="conn"><span class="dot" id="dot"></span><span id="connText">연결 확인 중...</span></div>
+    <button id="collectBtn" disabled>수집하기</button>
+    <div class="msg" id="msg"></div>
+    <div class="state" id="stateBox">
+      <span id="stateLabel" style="color:var(--muted);font-size:13px;font-weight:700">상태</span>
+      <strong id="stateText">-</strong>
+      <div class="bar" id="bar" hidden><i id="barFill"></i></div>
+    </div>
+    <dl>
+      <dt>수집 상품</dt><dd id="products">-</dd>
+      <dt>마지막 실행</dt><dd id="lastRun">-</dd>
+      <dt>다음 예약</dt><dd id="nextRun">-</dd>
+    </dl>
+    <div class="log" id="lastLog"></div>
+    <div class="xlsx">
+      <button id="xlsxBtn" disabled>가격검증 엑셀 받기</button>
+      <small id="xlsxInfo">-</small>
+    </div>
+  </main>
+</div>
+<script>
+  // 열리는 곳에 따라 연결할 앱 주소가 다르다
+  //  - 앱이 직접 줌(http://PC주소:5088/ 또는 터널 주소): 같은 주소
+  //  - 고정 주소(GitHub Pages): 레포의 tunnel.json 에 적힌 지금 터널 주소
+  //  - 파일로 엶: 아래 주소(또는 입력해 둔 주소)
+  const DEFAULT_BASE = "";
+  const onPages = /\.github\.io$/i.test(location.hostname);
+  const servedByApp = !onPages && (location.protocol === "http:" || location.protocol === "https:");
+  const $ = (id) => document.getElementById(id);
+  let base = servedByApp ? location.origin : onPages ? "" : (localStorage.getItem("mpcBase") || DEFAULT_BASE);
+  let key = localStorage.getItem("mpcKey") || "";
+  let busyClick = false;
+  let lastDiscover = 0;
+  let host = "";
+
+  if (!servedByApp && !onPages) {
+    $("addrRow").hidden = false;
+    $("addr").value = base;
+    $("saveAddr").onclick = () => {
+      base = $("addr").value.trim().replace(/\/+$/, "");
+      if (base && !/^https?:\/\//.test(base)) base = "http://" + base;
+      $("addr").value = base;
+      localStorage.setItem("mpcBase", base);
+      poll();
+    };
+  }
+
+  const submitKey = () => {
+    key = $("keyInput").value.trim();
+    localStorage.setItem("mpcKey", key);
+    $("msg").textContent = "";
+    poll();
+  };
+  $("keyBtn").onclick = submitKey;
+  $("keyInput").addEventListener("keydown", (e) => { if (e.key === "Enter") submitKey(); });
+
+  // 접속키는 헤더로만 보낸다(주소창·기록에 남지 않게)
+  const call = (path, opts = {}) => fetch(base + path, {
+    ...opts,
+    cache: "no-store",
+    headers: { ...(opts.headers || {}), ...(key ? { "x-mpc-key": key } : {}) }
+  });
+
+  // 고정 주소: 지금 터널 주소 찾기(GitHub API 는 바로 반영, 막히면 Pages 파일)
+  async function discover() {
+    lastDiscover = Date.now();
+    const owner = location.hostname.split(".")[0];
+    const repo = location.pathname.split("/").filter(Boolean)[0] || "";
+    let data = null;
+    try {
+      const r = await fetch("https://api.github.com/repos/" + owner + "/" + repo + "/contents/tunnel.json",
+        { headers: { Accept: "application/vnd.github.raw+json" }, cache: "no-store" });
+      if (r.ok) data = await r.json();
+    } catch (e) {}
+    if (!data) {
+      try { const r = await fetch("tunnel.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) data = await r.json(); } catch (e) {}
+    }
+    base = data && data.url ? String(data.url).replace(/\/+$/, "") : "";
+  }
+
+  const time = (iso, withDay) => {
+    if (!iso) return "-";
+    const d = new Date(iso); if (isNaN(d)) return "-";
+    const t = d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
+    if (!withDay) return t;
+    const now = new Date();
+    if (d.toDateString() === now.toDateString()) return "오늘 " + t;
+    const tm = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    if (d.toDateString() === tm.toDateString()) return "내일 " + t;
+    return (d.getMonth() + 1) + "/" + d.getDate() + " " + t;
+  };
+
+  function render(s) {
+    host = s.host || "PC";
+    $("keyRow").hidden = true;
+    $("dot").className = "dot on";
+    $("connText").textContent = "연결됨 · " + host + (base.includes("trycloudflare.com") ? " (사무실 밖)" : "");
+    $("collectBtn").disabled = s.running || busyClick;
+    $("collectBtn").textContent = s.running ? "수집 중..." : "수집하기";
+    $("stateBox").className = "state" + (s.running ? " running" : "");
+    if (s.running) {
+      const c = s.current;
+      $("stateLabel").textContent = (s.sourceLabel ? s.sourceLabel + " " : "") + "수집 중";
+      $("stateText").textContent = c ? c.name + " (" + c.index + "/" + c.total + ")" : "준비 중";
+      $("bar").hidden = !c;
+      if (c) $("barFill").style.width = Math.round((c.index - 1) / c.total * 100) + "%";
+    } else {
+      $("stateLabel").textContent = "상태";
+      $("stateText").textContent = "대기 중";
+      $("bar").hidden = true;
+    }
+    $("products").textContent = (s.productCount || 0).toLocaleString() + "개";
+    const r = s.lastRun;
+    $("lastRun").textContent = r
+      ? time(r.startedAt, true) + " · " + (r.collected || 0) + "개" + (r.verified ? " · 확인필요 " + r.mismatchCount + "개" : "") + (r.error ? " · " + r.error : "")
+      : "-";
+    $("nextRun").textContent = s.schedule && s.schedule.enabled && s.schedule.nextRun ? time(s.schedule.nextRun, true) : "예약 꺼짐";
+    $("lastLog").textContent = s.lastLog || "";
+    $("xlsxBtn").disabled = !s.validationAt;
+    $("xlsxInfo").textContent = s.validationAt ? time(s.validationAt, true) + " 가격검증 결과" : "아직 가격검증 결과가 없습니다";
+  }
+
+  function disableAll() {
+    $("collectBtn").disabled = true;
+    $("collectBtn").textContent = "수집하기";
+    $("xlsxBtn").disabled = true;
+  }
+
+  function offline(text) {
+    $("dot").className = "dot off";
+    $("connText").textContent = text;
+    disableAll();
+  }
+
+  function askKey(text) {
+    $("keyRow").hidden = false;
+    $("dot").className = "dot key";
+    $("connText").textContent = text;
+    disableAll();
+    if (document.activeElement !== $("keyInput")) $("keyInput").value = "";
+  }
+
+  let waitingKey = false; // 키를 물어본 상태: 새 키를 넣기 전엔 다시 묻지 않음(틀린 키로 계속 두드리면 잠김)
+
+  async function poll() {
+    if (onPages && (!base || Date.now() - lastDiscover > 60000)) await discover();
+    if (!base) return offline(onPages ? "수집 PC가 아직 연결되지 않았습니다 — 앱이 켜져 있는지 확인하세요." : "PC 주소를 입력하고 연결을 누르세요.");
+    if (waitingKey && !key) return;
+    try {
+      const res = await call("/api/status");
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        const body = await res.json().catch(() => ({}));
+        if (key && (body.wrongKey || res.status === 429)) { key = ""; localStorage.removeItem("mpcKey"); }
+        waitingKey = true;
+        return askKey(body.message || "접속키를 입력하세요.");
+      }
+      waitingKey = false;
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      render(await res.json());
+    } catch (e) {
+      // 고정 주소면 터널 주소가 바뀌었을 수 있으니 바로 다시 찾는다
+      if (onPages && Date.now() - lastDiscover > 15000) { lastDiscover = 0; }
+      offline(onPages ? "수집 PC에 연결 안 됨 — 앱이 꺼져 있거나 다시 연결 중입니다." : "연결 안 됨 — 앱이 켜져 있는지, 주소가 맞는지 확인하세요.");
+    }
+  }
+
+  $("collectBtn").onclick = async () => {
+    busyClick = true;
+    $("collectBtn").disabled = true;
+    $("msg").className = "msg"; $("msg").textContent = "요청 보내는 중...";
+    try {
+      const res = await call("/api/collect", { method: "POST", headers: { "x-mpc": "1" } });
+      const body = await res.json().catch(() => ({}));
+      $("msg").className = "msg " + (res.ok ? "ok" : "err");
+      $("msg").textContent = body.message || (res.ok ? "수집을 시작했습니다." : "시작하지 못했습니다.");
+    } catch (e) {
+      $("msg").className = "msg err"; $("msg").textContent = "앱에 연결하지 못했습니다.";
+    } finally {
+      busyClick = false;
+      poll();
+    }
+  };
+
+  // 엑셀 받기: 키를 헤더로 보내야 해서 링크 대신 받아서 저장
+  $("xlsxBtn").onclick = async () => {
+    $("xlsxBtn").disabled = true;
+    $("msg").className = "msg"; $("msg").textContent = "엑셀 받는 중...";
+    try {
+      const res = await call("/api/validation.xlsx");
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || "HTTP " + res.status);
+      }
+      const cd = res.headers.get("content-disposition") || "";
+      const m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+      const name = m ? decodeURIComponent(m[1]) : "가격검증.xlsx";
+      const blob = await res.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      $("msg").className = "msg ok"; $("msg").textContent = name + " 받았습니다.";
+    } catch (e) {
+      $("msg").className = "msg err"; $("msg").textContent = "엑셀을 받지 못했습니다: " + e.message;
+    } finally {
+      poll();
+    }
+  };
+
+  poll();
+  setInterval(poll, 2000);
+</script>
+</body>
+</html>
