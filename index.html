@@ -19,7 +19,7 @@
   .addr button { height:38px; padding:0 12px; border:1px solid var(--line); border-radius:8px; background:#fff; font-weight:700; cursor:pointer; }
   #keyRow input { letter-spacing:.15em; font-weight:700; }
   #keyRow button { background:var(--blue); border-color:var(--blue); color:#fff; }
-  main { padding:18px 22px 22px; display:grid; gap:14px; }
+  main { padding:18px 22px 22px; display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
   .conn { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); }
   .dot { width:9px; height:9px; border-radius:50%; background:#cbd5e1; flex:none; }
   .dot.on { background:var(--green); } .dot.off { background:var(--red); } .dot.key { background:var(--amber); }
@@ -44,9 +44,11 @@
              color:var(--green); background:#fff; font-size:16px; font-weight:800; cursor:pointer; font-family:inherit; }
   #xlsxBtn:disabled { color:#94a3b8; border-color:var(--line); cursor:default; }
   .xlsx small { color:var(--muted); font-size:12px; text-align:center; }
-  .cp { display:grid; gap:12px; padding-top:18px; border-top:1px solid var(--line); }
+  .cp { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding-top:18px; border-top:1px solid var(--line); }
   .cp h2 { margin:0; font-size:17px; }
   #cpBtn { height:50px; border:0; border-radius:12px; background:var(--blue); color:#fff; font-size:17px; font-weight:800; cursor:pointer; font-family:inherit; }
+  #cpCsvBtn { height:46px; border:1.5px solid var(--blue); border-radius:12px; color:var(--blue); background:#fff; font-size:16px; font-weight:800; cursor:pointer; font-family:inherit; }
+  #cpCsvBtn:disabled { color:#94a3b8; border-color:var(--line); cursor:default; }
   #cpBtn:disabled { background:#94a3b8; cursor:default; }
   .cp-wait { padding:12px 14px; border:1px solid #fcd34d; border-radius:10px; background:#fffbeb; font-size:14px; line-height:1.5; }
   .cp-wait b { display:block; font-size:15px; }
@@ -108,7 +110,9 @@
         <dt>일반가</dt><dd id="cpNormal">-</dd>
         <dt>와우가</dt><dd id="cpWow">-</dd>
         <dt>다음 확장 예약</dt><dd id="cpNext">-</dd>
+        <dt>CSV 만든 때</dt><dd id="cpCsvAt">-</dd>
       </dl>
+      <button id="cpCsvBtn" disabled>쿠팡 CSV 받기</button>
       <details id="cpList">
         <summary>오늘 받은 가격 보기</summary>
         <div class="cp-tools">
@@ -233,6 +237,7 @@
     $("verifyBtn").disabled = true;
     $("xlsxBtn").disabled = true;
     $("cpBtn").disabled = true;
+    $("cpCsvBtn").disabled = true;
     connected = false;
   }
 
@@ -297,19 +302,19 @@
   $("collectBtn").onclick = () => startJob("/api/collect", "수집을 시작했습니다.");
   $("verifyBtn").onclick = () => startJob("/api/verify", "가격검증을 시작했습니다.");
 
-  // 엑셀 받기: 키를 헤더로 보내야 해서 링크 대신 받아서 저장
-  $("xlsxBtn").onclick = async () => {
-    $("xlsxBtn").disabled = true;
-    $("msg").className = "msg"; $("msg").textContent = "엑셀 받는 중...";
+  // 파일 받기: 키를 헤더로 보내야 해서 링크 대신 받아서 저장
+  async function download(path, fallbackName, button, msg, label) {
+    button.disabled = true;
+    msg.className = "msg"; msg.textContent = label + " 받는 중...";
     try {
-      const res = await call("/api/validation.xlsx");
+      const res = await call(path);
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.message || "HTTP " + res.status);
       }
       const cd = res.headers.get("content-disposition") || "";
       const m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
-      const name = m ? decodeURIComponent(m[1]) : "가격검증.xlsx";
+      const name = m ? decodeURIComponent(m[1]) : fallbackName;
       const blob = await res.blob();
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -317,12 +322,19 @@
       document.body.appendChild(a);
       a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-      $("msg").className = "msg ok"; $("msg").textContent = name + " 받았습니다.";
+      msg.className = "msg ok"; msg.textContent = name + " 받았습니다.";
     } catch (e) {
-      $("msg").className = "msg err"; $("msg").textContent = "엑셀을 받지 못했습니다: " + e.message;
-    } finally {
-      poll();
+      msg.className = "msg err"; msg.textContent = label + " 파일을 받지 못했습니다: " + e.message;
     }
+  }
+  $("xlsxBtn").onclick = async () => {
+    await download("/api/validation.xlsx", "가격검증.xlsx", $("xlsxBtn"), $("msg"), "엑셀");
+    poll();
+  };
+  $("cpCsvBtn").onclick = async () => {
+    delete $("cpMsg").dataset.poll;
+    await download("/api/coupang.csv", "쿠팡가격.csv", $("cpCsvBtn"), $("cpMsg"), "CSV");
+    pollCoupang();
   };
 
   // ---- 쿠팡 가격 ----
@@ -339,13 +351,14 @@
 
   function renderCoupang(c) {
     const w = c.wow;
-    $("cpBtn").disabled = Boolean(c.job) || cpClick;
-    $("cpBtn").textContent = c.job ? "일반가 받는 중..." : "쿠팡 가격 새로 받기";
-    $("cpNormal").textContent = c.job ? "받는 중 " + c.job.done + "/" + c.job.total
-      : c.summary.normal + "개" + (c.official.finishedAt ? " · " + time(c.official.finishedAt, true) : "");
+    $("cpBtn").disabled = w.active > 0 || cpClick;
+    $("cpBtn").textContent = w.active ? "받는 중..." : "쿠팡 가격 새로 받기";
+    $("cpNormal").textContent = c.summary.normal + "개";
     $("cpWow").textContent = c.summary.wow + "개 · 남음 " + w.left + "개"
       + (w.denied ? " · 쿠팡이 거부해 쉬는 중" : w.active ? " · 창 " + w.active + "개로 받는 중" : "");
     $("cpNext").textContent = c.schedule.enabled && c.schedule.nextRun ? time(c.schedule.nextRun, true) : "예약 꺼짐";
+    $("cpCsvBtn").disabled = !c.csv.at;
+    $("cpCsvAt").textContent = (c.csv.at ? time(c.csv.at, true) : "아직 없음") + (c.csv.error ? " · GitHub 올리기 실패" : "");
     $("cpWait").hidden = !w.waiting;
     if (w.waiting) {
       const b = document.createElement("b");
