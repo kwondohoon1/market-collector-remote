@@ -47,8 +47,8 @@
   .cp { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding-top:18px; border-top:1px solid var(--line); }
   .cp h2 { margin:0; font-size:17px; }
   #cpBtn { height:50px; border:0; border-radius:12px; background:var(--blue); color:#fff; font-size:17px; font-weight:800; cursor:pointer; font-family:inherit; }
-  #cpCsvBtn { height:46px; border:1.5px solid var(--blue); border-radius:12px; color:var(--blue); background:#fff; font-size:16px; font-weight:800; cursor:pointer; font-family:inherit; }
-  #cpCsvBtn:disabled { color:#94a3b8; border-color:var(--line); cursor:default; }
+  #cpCsvBtn, #cpFindBtn { height:46px; border:1.5px solid var(--blue); border-radius:12px; color:var(--blue); background:#fff; font-size:16px; font-weight:800; cursor:pointer; font-family:inherit; }
+  #cpCsvBtn:disabled, #cpFindBtn:disabled { color:#94a3b8; border-color:var(--line); cursor:default; }
   #cpBtn:disabled { background:#94a3b8; cursor:default; }
   .cp-wait { padding:12px 14px; border:1px solid #fcd34d; border-radius:10px; background:#fffbeb; font-size:14px; line-height:1.5; }
   .cp-wait b { display:block; font-size:15px; }
@@ -104,11 +104,13 @@
     <div class="cp" id="cp">
       <h2>쿠팡 가격</h2>
       <button id="cpBtn" disabled>쿠팡 가격 새로 받기</button>
+      <button id="cpFindBtn" disabled>새 상품 확인</button>
       <div class="msg" id="cpMsg"></div>
       <div class="cp-wait" id="cpWait" role="status" hidden></div>
       <dl>
         <dt>일반가</dt><dd id="cpNormal">-</dd>
         <dt>와우가</dt><dd id="cpWow">-</dd>
+        <dt>새 상품</dt><dd id="cpFound">-</dd>
         <dt>다음 확장 예약</dt><dd id="cpNext">-</dd>
         <dt>CSV 만든 때</dt><dd id="cpCsvAt">-</dd>
       </dl>
@@ -237,6 +239,7 @@
     $("verifyBtn").disabled = true;
     $("xlsxBtn").disabled = true;
     $("cpBtn").disabled = true;
+    $("cpFindBtn").disabled = true;
     $("cpCsvBtn").disabled = true;
     connected = false;
   }
@@ -351,7 +354,12 @@
 
   function renderCoupang(c) {
     const w = c.wow;
-    $("cpBtn").disabled = w.active > 0 || cpClick;
+    const n = c.newProducts;
+    $("cpBtn").disabled = $("cpFindBtn").disabled = w.active > 0 || n.running || cpClick;
+    $("cpFindBtn").textContent = n.running ? "새 상품 확인 중..." : "새 상품 확인";
+    $("cpFound").textContent = (n.checkedAt ? time(n.checkedAt, true) + " 확인" : "아직 확인 안 함") + " · 오늘 추가 " + n.added.length + "개"
+      + (n.blocked.length ? " · 쿠팡이 목록을 보여 주지 않음(" + n.blocked.join(", ") + ")" : "");
+    $("cpFound").title = n.added.map((p) => p.name).join("\n");
     $("cpBtn").textContent = w.active ? "받는 중..." : "쿠팡 가격 새로 받기";
     $("cpNormal").textContent = c.summary.normal + "개";
     $("cpWow").textContent = c.summary.wow + "개 · 남음 " + w.left + "개"
@@ -415,18 +423,18 @@
       renderCoupang(await cpCall("/api/coupang"));
       if ($("cpMsg").dataset.poll) { $("cpMsg").textContent = ""; delete $("cpMsg").dataset.poll; }
     } catch (e) {
-      $("cpBtn").disabled = true;
+      $("cpBtn").disabled = $("cpFindBtn").disabled = true;
       $("cpMsg").className = "msg err"; $("cpMsg").textContent = e.message; $("cpMsg").dataset.poll = "1";
     }
   }
 
-  $("cpBtn").onclick = async () => {
+  const cpStart = (path) => async () => {
     cpClick = true;
-    $("cpBtn").disabled = true;
+    $("cpBtn").disabled = $("cpFindBtn").disabled = true;
     $("cpMsg").className = "msg"; $("cpMsg").textContent = "요청 보내는 중...";
     delete $("cpMsg").dataset.poll;
     try {
-      const body = await cpCall("/api/coupang/refresh", { method: "POST", headers: { "x-mpc": "1" } });
+      const body = await cpCall(path, { method: "POST", headers: { "x-mpc": "1" } });
       $("cpMsg").className = "msg ok"; $("cpMsg").textContent = body.message;
     } catch (e) {
       $("cpMsg").className = "msg err"; $("cpMsg").textContent = e.message;
@@ -435,6 +443,8 @@
       pollCoupang();
     }
   };
+  $("cpBtn").onclick = cpStart("/api/coupang/refresh");
+  $("cpFindBtn").onclick = cpStart("/api/coupang/new-products");
   $("cpList").addEventListener("toggle", () => { if ($("cpList").open) { cpSeen = ""; pollCoupang(); } });
   $("cpSearch").addEventListener("input", drawCoupangRows);
   $("cpStore").addEventListener("change", drawCoupangRows);
