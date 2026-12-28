@@ -44,6 +44,23 @@
              color:var(--green); background:#fff; font-size:16px; font-weight:800; cursor:pointer; font-family:inherit; }
   #xlsxBtn:disabled { color:#94a3b8; border-color:var(--line); cursor:default; }
   .xlsx small { color:var(--muted); font-size:12px; text-align:center; }
+  .cp { display:grid; gap:12px; padding-top:18px; border-top:1px solid var(--line); }
+  .cp h2 { margin:0; font-size:17px; }
+  #cpBtn { height:50px; border:0; border-radius:12px; background:var(--blue); color:#fff; font-size:17px; font-weight:800; cursor:pointer; font-family:inherit; }
+  #cpBtn:disabled { background:#94a3b8; cursor:default; }
+  .cp-wait { padding:12px 14px; border:1px solid #fcd34d; border-radius:10px; background:#fffbeb; font-size:14px; line-height:1.5; }
+  .cp-wait b { display:block; font-size:15px; }
+  .cp summary { cursor:pointer; font-weight:800; font-size:14px; color:var(--blue); padding:4px 0; }
+  .cp-tools { display:flex; gap:6px; margin:8px 0; }
+  .cp-tools > * { height:38px; min-width:0; padding:0 10px; border:1px solid var(--line); border-radius:8px; font:inherit; font-size:14px; background:#fff; }
+  .cp-tools input { flex:1; }
+  #cpRows { max-height:440px; overflow:auto; border:1px solid var(--line); border-radius:10px; }
+  .cp-row { padding:10px 12px; border-bottom:1px solid var(--line); font-size:13px; }
+  .cp-row:last-child { border-bottom:0; }
+  .cp-row a, .cp-row .nm { color:var(--ink); text-decoration:none; font-weight:700; line-height:1.4; display:block; }
+  .cp-row .pr { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:6px; font-variant-numeric:tabular-nums; }
+  .cp-row .pr small { display:block; color:var(--muted); font-size:11px; }
+  .cp-row .pr .wow { color:var(--blue); font-weight:800; }
 </style>
 </head>
 <body>
@@ -81,6 +98,25 @@
         <button id="xlsxBtn" disabled>가격검증 엑셀 받기</button>
       </div>
       <small id="xlsxInfo">-</small>
+    </div>
+    <div class="cp" id="cp">
+      <h2>쿠팡 가격</h2>
+      <button id="cpBtn" disabled>쿠팡 가격 새로 받기</button>
+      <div class="msg" id="cpMsg"></div>
+      <div class="cp-wait" id="cpWait" role="status" hidden></div>
+      <dl>
+        <dt>일반가</dt><dd id="cpNormal">-</dd>
+        <dt>와우가</dt><dd id="cpWow">-</dd>
+        <dt>다음 확장 예약</dt><dd id="cpNext">-</dd>
+      </dl>
+      <details id="cpList">
+        <summary>오늘 받은 가격 보기</summary>
+        <div class="cp-tools">
+          <select id="cpStore" aria-label="브랜드"></select>
+          <input id="cpSearch" placeholder="모델명·상품명 검색" aria-label="모델명·상품명 검색">
+        </div>
+        <div id="cpRows"></div>
+      </details>
     </div>
   </main>
 </div>
@@ -196,6 +232,8 @@
     $("collectBtn").textContent = "수집하기";
     $("verifyBtn").disabled = true;
     $("xlsxBtn").disabled = true;
+    $("cpBtn").disabled = true;
+    connected = false;
   }
 
   function offline(text) {
@@ -212,6 +250,7 @@
     if (document.activeElement !== $("keyInput")) $("keyInput").value = "";
   }
 
+  let connected = false;
   let waitingKey = false; // 키를 물어본 상태: 새 키를 넣기 전엔 다시 묻지 않음(틀린 키로 계속 두드리면 잠김)
 
   async function poll() {
@@ -229,6 +268,7 @@
       waitingKey = false;
       if (!res.ok) throw new Error("HTTP " + res.status);
       render(await res.json());
+      if (!connected) { connected = true; pollCoupang(); }
     } catch (e) {
       // 고정 주소면 터널 주소가 바뀌었을 수 있으니 바로 다시 찾는다
       if (onPages && Date.now() - lastDiscover > 15000) { lastDiscover = 0; }
@@ -285,8 +325,110 @@
     }
   };
 
+  // ---- 쿠팡 가격 ----
+  let cpRows = [];
+  let cpSeen = ""; // 받은 개수가 바뀌면 열어 둔 목록을 다시 받는다
+  let cpClick = false;
+
+  async function cpCall(path, opts) {
+    const res = await call(path, opts);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.message || "HTTP " + res.status);
+    return body;
+  }
+
+  function renderCoupang(c) {
+    const w = c.wow;
+    $("cpBtn").disabled = Boolean(c.job) || cpClick;
+    $("cpBtn").textContent = c.job ? "일반가 받는 중..." : "쿠팡 가격 새로 받기";
+    $("cpNormal").textContent = c.job ? "받는 중 " + c.job.done + "/" + c.job.total
+      : c.summary.normal + "개" + (c.official.finishedAt ? " · " + time(c.official.finishedAt, true) : "");
+    $("cpWow").textContent = c.summary.wow + "개 · 남음 " + w.left + "개"
+      + (w.denied ? " · 쿠팡이 거부해 쉬는 중" : w.active ? " · 창 " + w.active + "개로 받는 중" : "");
+    $("cpNext").textContent = c.schedule.enabled && c.schedule.nextRun ? time(c.schedule.nextRun, true) : "예약 꺼짐";
+    $("cpWait").hidden = !w.waiting;
+    if (w.waiting) {
+      const b = document.createElement("b");
+      b.textContent = "보안 확인을 기다리는 창 " + w.waiting + "개";
+      $("cpWait").replaceChildren(b, "수집 PC(" + host + ")의 크롬에서 직접 눌러 주세요. 확장 아이콘을 누르면 그 창을 여는 버튼이 나옵니다.");
+    }
+    const seen = c.summary.normal + "/" + c.summary.wow;
+    if ($("cpList").open && seen !== cpSeen) loadCoupangRows(seen);
+  }
+
+  const won = (v) => v ? Number(v).toLocaleString() + "원" : "-";
+  function drawCoupangRows() {
+    const words = $("cpSearch").value.toLowerCase().split(/\s+/).filter(Boolean);
+    const store = $("cpStore").value;
+    const list = cpRows.filter((r) => (!store || r.store === store) && words.every((x) => (r.name + " " + r.option).toLowerCase().includes(x)));
+    $("cpRows").replaceChildren(...list.map((r) => {
+      const row = document.createElement("div"); row.className = "cp-row";
+      const name = document.createElement(r.url ? "a" : "span"); name.className = "nm";
+      name.textContent = r.name + (r.option ? " · " + r.option : "") + (r.inStock ? "" : " (품절)");
+      if (r.url) { name.href = r.url; name.target = "_blank"; name.rel = "noopener"; }
+      const prices = document.createElement("div"); prices.className = "pr";
+      for (const [label, value, cls] of [["일반가", r.normalPrice, ""], ["와우가", r.wowPrice, "wow"], ["카드가", r.cardPrice, ""]]) {
+        const box = document.createElement("span"); box.className = cls;
+        const small = document.createElement("small"); small.textContent = label;
+        box.append(small, won(value)); prices.append(box);
+      }
+      row.append(name, prices);
+      return row;
+    }));
+    if (!list.length) {
+      const empty = document.createElement("div"); empty.className = "cp-row";
+      empty.textContent = cpRows.length ? "조건에 맞는 상품이 없습니다." : "오늘 받은 가격이 아직 없습니다.";
+      $("cpRows").append(empty);
+    }
+  }
+
+  async function loadCoupangRows(seen) {
+    try {
+      const data = await cpCall("/api/coupang/prices");
+      cpSeen = seen;
+      cpRows = data.rows;
+      const keep = $("cpStore").value;
+      $("cpStore").replaceChildren(new Option("전체 브랜드", ""), ...data.stores.map((s) => new Option(s.name + " (" + s.count + ")", s.id)));
+      $("cpStore").value = data.stores.some((s) => s.id === keep) ? keep : "";
+      drawCoupangRows();
+    } catch (e) {
+      $("cpRows").textContent = e.message;
+    }
+  }
+
+  async function pollCoupang() {
+    if (!connected) return;
+    try {
+      renderCoupang(await cpCall("/api/coupang"));
+      if ($("cpMsg").dataset.poll) { $("cpMsg").textContent = ""; delete $("cpMsg").dataset.poll; }
+    } catch (e) {
+      $("cpBtn").disabled = true;
+      $("cpMsg").className = "msg err"; $("cpMsg").textContent = e.message; $("cpMsg").dataset.poll = "1";
+    }
+  }
+
+  $("cpBtn").onclick = async () => {
+    cpClick = true;
+    $("cpBtn").disabled = true;
+    $("cpMsg").className = "msg"; $("cpMsg").textContent = "요청 보내는 중...";
+    delete $("cpMsg").dataset.poll;
+    try {
+      const body = await cpCall("/api/coupang/refresh", { method: "POST", headers: { "x-mpc": "1" } });
+      $("cpMsg").className = "msg ok"; $("cpMsg").textContent = body.message;
+    } catch (e) {
+      $("cpMsg").className = "msg err"; $("cpMsg").textContent = e.message;
+    } finally {
+      cpClick = false;
+      pollCoupang();
+    }
+  };
+  $("cpList").addEventListener("toggle", () => { if ($("cpList").open) { cpSeen = ""; pollCoupang(); } });
+  $("cpSearch").addEventListener("input", drawCoupangRows);
+  $("cpStore").addEventListener("change", drawCoupangRows);
+
   poll();
   setInterval(poll, 2000);
+  setInterval(pollCoupang, 5000);
 </script>
 </body>
 </html>
