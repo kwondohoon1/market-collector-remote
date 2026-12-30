@@ -114,7 +114,7 @@
       <div class="msg" id="cpMsg"></div>
       <div class="cp-wait" id="cpWait" role="status" hidden></div>
       <div class="cap" id="capPanel" hidden>
-        <img id="capImg" class="cap-img empty" alt="보안 확인 창">
+        <img id="capImg" class="cap-img empty" alt="원격 화면">
         <div class="cap-hint" id="capHint">초록 체크 네모를 누른 뒤, 파란 "확인" 버튼을 누르세요. 누른 곳이 수집 PC에서 실제로 눌립니다.</div>
       </div>
       <dl>
@@ -383,10 +383,9 @@
       const b = document.createElement("b");
       b.textContent = "보안 확인을 기다리는 창 " + w.waiting + "개";
       $("cpWait").replaceChildren(b, "아래 화면에서 눌러 풀거나, 수집 PC(" + host + ") 크롬에서 직접 풀어도 됩니다.");
-      startCap();
-    } else {
-      stopCap();
     }
+    // 보안 확인 대기(waiting) 또는 수집 중(active)일 때 아래에 그 창을 띄워 직접 누르게 한다
+    if (w.waiting || w.active) startCap(); else stopCap();
     const seen = c.summary.normal + "/" + c.summary.wow;
     if ($("cpList").open && seen !== cpSeen) loadCoupangRows(seen);
   }
@@ -463,11 +462,13 @@
   $("cpSearch").addEventListener("input", drawCoupangRows);
   $("cpStore").addEventListener("change", drawCoupangRows);
 
-  // ---- 보안 확인 창 원격 풀기 (사람이 자기 보안창을 직접 눌러 통과) ----
-  // 보안 확인 대기 창이 생기면 그 창만 캡처해 아래에 보여 주고, 화면을 누르면 수집 PC의
-  // 그 창 안 같은 지점에 진짜 클릭이 들어간다(자동 통과가 아니라 사람이 누르는 원격 조작).
+  // ---- 보안창·수집 창 원격 조작 (사람이 다른 PC에서 직접 눌러 통과·진행) ----
+  // 보안 확인 대기 창이나 수집 창이 뜨면 그 창만 캡처해 아래에 보여 주고, 화면을 누르면
+  // 수집 PC의 그 창 안 같은 지점에 진짜 클릭이 들어간다(자동 통과·자동 진행이 아니라
+  // 사람이 원격에서 누르는 조작이고, 대상은 보안창과 표식 남긴 수집 창뿐).
   const CAP_INSTR = '초록 체크 네모를 누른 뒤, 파란 "확인" 버튼을 누르세요. 누른 곳이 수집 PC에서 실제로 눌립니다.';
-  let capActive = false, capTimer = null, capBusy = false, capShooting = false, capPresent = false;
+  const COLLECT_INSTR = '생수 상품을 눌러 들어가거나, "첫 상품 열기 →"·"다음 상품 →"을 누르세요. 누른 곳이 수집 PC에서 실제로 눌립니다.';
+  let capActive = false, capTimer = null, capBusy = false, capShooting = false, capPresent = false, capKind = "";
 
   function setHint(text, cls) {
     $("capHint").className = "cap-hint" + (cls ? " " + cls : "");
@@ -483,6 +484,7 @@
   function stopCap() {
     capActive = false;
     capPresent = false;
+    capKind = "";
     if (capTimer) { clearInterval(capTimer); capTimer = null; }
     $("capPanel").hidden = true;
   }
@@ -498,14 +500,17 @@
         img.src = "data:image/jpeg;base64," + d.img;
         img.classList.remove("empty");
         img.dataset.present = "1";
-        if (!capPresent && !capBusy) setHint(CAP_INSTR, "");
+        const instr = d.kind === "collect" ? COLLECT_INSTR : CAP_INSTR;
+        if (!capBusy && (!capPresent || capKind !== d.kind)) setHint(instr, "");
+        capKind = d.kind || "";
         capPresent = true;
       } else {
         img.removeAttribute("src");
         img.classList.add("empty");
         img.dataset.present = "";
         capPresent = false;
-        if (!capBusy) setHint("보안 확인 창을 찾는 중... 수집 PC 크롬에 보안창이 떠 있어야 합니다.", "");
+        capKind = "";
+        if (!capBusy) setHint("수집/보안 창을 찾는 중... 수집 PC 크롬에 그 창이 떠 있어야 합니다.", "");
       }
     } catch (e) {} finally { capShooting = false; }
   }
