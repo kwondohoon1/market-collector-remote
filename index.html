@@ -52,6 +52,12 @@
   #cpBtn:disabled { background:#94a3b8; cursor:default; }
   .cp-wait { padding:12px 14px; border:1px solid #fcd34d; border-radius:10px; background:#fffbeb; font-size:14px; line-height:1.5; }
   .cp-wait b { display:block; font-size:15px; }
+  .cap { display:grid; gap:8px; }
+  .cap-img { width:100%; display:block; border:2px solid var(--amber); border-radius:10px; background:#f1f5f9; cursor:crosshair; touch-action:manipulation; -webkit-user-select:none; user-select:none; }
+  .cap-img.empty { aspect-ratio:4/3; }
+  .cap-hint { font-size:13px; color:var(--muted); line-height:1.5; }
+  .cap-hint.ok { color:var(--green); font-weight:700; }
+  .cap-hint.err { color:var(--red); font-weight:700; }
   .cp summary { cursor:pointer; font-weight:800; font-size:14px; color:var(--blue); padding:4px 0; }
   .cp-tools { display:flex; gap:6px; margin:8px 0; }
   .cp-tools > * { height:38px; min-width:0; padding:0 10px; border:1px solid var(--line); border-radius:8px; font:inherit; font-size:14px; background:#fff; }
@@ -107,6 +113,10 @@
       <button id="cpFindBtn" disabled>새 상품 확인</button>
       <div class="msg" id="cpMsg"></div>
       <div class="cp-wait" id="cpWait" role="status" hidden></div>
+      <div class="cap" id="capPanel" hidden>
+        <img id="capImg" class="cap-img empty" alt="보안 확인 창">
+        <div class="cap-hint" id="capHint">초록 체크 네모를 누른 뒤, 파란 "확인" 버튼을 누르세요. 누른 곳이 수집 PC에서 실제로 눌립니다.</div>
+      </div>
       <dl>
         <dt>일반가</dt><dd id="cpNormal">-</dd>
         <dt>와우가</dt><dd id="cpWow">-</dd>
@@ -242,6 +252,7 @@
     $("cpFindBtn").disabled = true;
     $("cpCsvBtn").disabled = true;
     connected = false;
+    stopCap();
   }
 
   function offline(text) {
@@ -371,7 +382,10 @@
     if (w.waiting) {
       const b = document.createElement("b");
       b.textContent = "보안 확인을 기다리는 창 " + w.waiting + "개";
-      $("cpWait").replaceChildren(b, "수집 PC(" + host + ")의 크롬에서 직접 눌러 주세요. 확장 아이콘을 누르면 그 창을 여는 버튼이 나옵니다.");
+      $("cpWait").replaceChildren(b, "아래 화면에서 눌러 풀거나, 수집 PC(" + host + ") 크롬에서 직접 풀어도 됩니다.");
+      startCap();
+    } else {
+      stopCap();
     }
     const seen = c.summary.normal + "/" + c.summary.wow;
     if ($("cpList").open && seen !== cpSeen) loadCoupangRows(seen);
@@ -448,6 +462,77 @@
   $("cpList").addEventListener("toggle", () => { if ($("cpList").open) { cpSeen = ""; pollCoupang(); } });
   $("cpSearch").addEventListener("input", drawCoupangRows);
   $("cpStore").addEventListener("change", drawCoupangRows);
+
+  // ---- 보안 확인 창 원격 풀기 (사람이 자기 보안창을 직접 눌러 통과) ----
+  // 보안 확인 대기 창이 생기면 그 창만 캡처해 아래에 보여 주고, 화면을 누르면 수집 PC의
+  // 그 창 안 같은 지점에 진짜 클릭이 들어간다(자동 통과가 아니라 사람이 누르는 원격 조작).
+  const CAP_INSTR = '초록 체크 네모를 누른 뒤, 파란 "확인" 버튼을 누르세요. 누른 곳이 수집 PC에서 실제로 눌립니다.';
+  let capActive = false, capTimer = null, capBusy = false, capShooting = false, capPresent = false;
+
+  function setHint(text, cls) {
+    $("capHint").className = "cap-hint" + (cls ? " " + cls : "");
+    $("capHint").textContent = text;
+  }
+  function startCap() {
+    if (capActive) return;
+    capActive = true;
+    $("capPanel").hidden = false;
+    capTick();
+    capTimer = setInterval(capTick, 1500);
+  }
+  function stopCap() {
+    capActive = false;
+    capPresent = false;
+    if (capTimer) { clearInterval(capTimer); capTimer = null; }
+    $("capPanel").hidden = true;
+  }
+  async function capTick() {
+    if (!capActive || capBusy || capShooting) return;
+    capShooting = true;
+    try {
+      const res = await call("/api/captcha/shot");
+      if (!res.ok) return;
+      const d = await res.json();
+      const img = $("capImg");
+      if (d.present && d.img) {
+        img.src = "data:image/jpeg;base64," + d.img;
+        img.classList.remove("empty");
+        img.dataset.present = "1";
+        if (!capPresent && !capBusy) setHint(CAP_INSTR, "");
+        capPresent = true;
+      } else {
+        img.removeAttribute("src");
+        img.classList.add("empty");
+        img.dataset.present = "";
+        capPresent = false;
+        if (!capBusy) setHint("보안 확인 창을 찾는 중... 수집 PC 크롬에 보안창이 떠 있어야 합니다.", "");
+      }
+    } catch (e) {} finally { capShooting = false; }
+  }
+  async function sendCapClick(e) {
+    if (!$("capImg").dataset.present || capBusy) return;
+    const rect = $("capImg").getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const rx = (e.clientX - rect.left) / rect.width;
+    const ry = (e.clientY - rect.top) / rect.height;
+    capBusy = true;
+    setHint("누른 곳으로 클릭 보내는 중...", "");
+    try {
+      const res = await call("/api/captcha/click", {
+        method: "POST",
+        headers: { "x-mpc": "1", "Content-Type": "application/json" },
+        body: JSON.stringify({ x: rx, y: ry })
+      });
+      const body = await res.json().catch(() => ({}));
+      setHint((body.message || (res.ok ? "클릭을 보냈습니다." : "클릭을 보내지 못했습니다.")) + (res.ok ? " 화면이 바뀌었는지 보세요." : ""), res.ok ? "ok" : "err");
+    } catch (e2) {
+      setHint("앱에 연결하지 못했습니다.", "err");
+    } finally {
+      capBusy = false;
+      setTimeout(capTick, 350); // 누른 직후 화면 새로고침
+    }
+  }
+  $("capImg").addEventListener("click", sendCapClick);
 
   poll();
   setInterval(poll, 2000);
