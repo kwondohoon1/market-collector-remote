@@ -54,7 +54,9 @@
   .cp-wait b { display:block; font-size:15px; }
   .cap { display:grid; gap:8px; }
   .cap-img { width:100%; display:block; border:2px solid var(--amber); border-radius:10px; background:#f1f5f9; cursor:crosshair; touch-action:manipulation; -webkit-user-select:none; user-select:none; }
-  .cap-img.empty { aspect-ratio:4/3; }
+  .cap-img[hidden] { display:none; }
+  .cap-ph { aspect-ratio:4/3; display:flex; align-items:center; justify-content:center; border:2px dashed var(--amber); border-radius:10px; background:#f1f5f9; color:var(--muted); font-size:13px; text-align:center; padding:0 14px; }
+  .cap-ph[hidden] { display:none; }
   .cap-hint { font-size:13px; color:var(--muted); line-height:1.5; }
   .cap-hint.ok { color:var(--green); font-weight:700; }
   .cap-hint.err { color:var(--red); font-weight:700; }
@@ -114,7 +116,8 @@
       <div class="msg" id="cpMsg"></div>
       <div class="cp-wait" id="cpWait" role="status" hidden></div>
       <div class="cap" id="capPanel" hidden>
-        <img id="capImg" class="cap-img empty" alt="원격 화면">
+        <div id="capPh" class="cap-ph">수집·보안 창을 기다리는 중…</div>
+        <img id="capImg" class="cap-img" alt="원격 화면" hidden>
         <div class="cap-hint" id="capHint">초록 체크 네모를 누른 뒤, 파란 "확인" 버튼을 누르세요. 누른 곳이 수집 PC에서 실제로 눌립니다.</div>
       </div>
       <dl>
@@ -486,6 +489,7 @@
     capPresent = false;
     capKind = "";
     if (capTimer) { clearInterval(capTimer); capTimer = null; }
+    $("capImg").hidden = true; $("capPh").hidden = false;
     $("capPanel").hidden = true;
   }
   async function capTick() {
@@ -498,7 +502,7 @@
       const img = $("capImg");
       if (d.present && d.img) {
         img.src = "data:image/jpeg;base64," + d.img;
-        img.classList.remove("empty");
+        img.hidden = false; $("capPh").hidden = true;
         img.dataset.present = "1";
         const instr = d.kind === "collect" ? COLLECT_INSTR : CAP_INSTR;
         if (!capBusy && (!capPresent || capKind !== d.kind)) setHint(instr, "");
@@ -506,7 +510,7 @@
         capPresent = true;
       } else {
         img.removeAttribute("src");
-        img.classList.add("empty");
+        img.hidden = true; $("capPh").hidden = false;
         img.dataset.present = "";
         capPresent = false;
         capKind = "";
