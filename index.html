@@ -116,8 +116,8 @@
       <div class="msg" id="cpMsg"></div>
       <div class="cp-wait" id="cpWait" role="status" hidden></div>
       <div class="cap" id="capPanel" hidden>
-        <div id="capPh" class="cap-ph">수집·보안 창을 기다리는 중…</div>
-        <img id="capImg" class="cap-img" alt="원격 화면" hidden>
+        <div id="capPh" class="cap-ph">원격으로 볼 창을 기다리는 중…</div>
+        <img id="capImg" class="cap-img" alt="원격 손 화면" hidden>
         <div class="cap-hint" id="capHint">초록 체크 네모를 누른 뒤, 파란 "확인" 버튼을 누르세요. 누른 곳이 수집 PC에서 실제로 눌립니다.</div>
       </div>
       <dl>
@@ -384,10 +384,10 @@
     $("cpWait").hidden = !w.waiting;
     if (w.waiting) {
       const b = document.createElement("b");
-      b.textContent = "보안 확인을 기다리는 창 " + w.waiting + "개";
-      $("cpWait").replaceChildren(b, "아래 화면에서 눌러 풀거나, 수집 PC(" + host + ") 크롬에서 직접 풀어도 됩니다.");
+      b.textContent = "확인을 기다리는 창 " + w.waiting + "개";
+      $("cpWait").replaceChildren(b, "아래 화면에서 직접 누르거나, 수집 PC(" + host + ") 크롬에서 직접 눌러도 됩니다.");
     }
-    // 보안 확인 대기(waiting) 또는 수집 중(active)일 때 아래에 그 창을 띄워 직접 누르게 한다
+    // 확인 대기(waiting) 또는 수집 중(active)일 때 아래에 그 창을 띄워 직접 누르게 한다
     if (w.waiting || w.active) startCap(); else stopCap();
     const seen = c.summary.normal + "/" + c.summary.wow;
     if ($("cpList").open && seen !== cpSeen) loadCoupangRows(seen);
@@ -465,10 +465,10 @@
   $("cpSearch").addEventListener("input", drawCoupangRows);
   $("cpStore").addEventListener("change", drawCoupangRows);
 
-  // ---- 보안창·수집 창 원격 조작 (사람이 다른 PC에서 직접 눌러 통과·진행) ----
-  // 보안 확인 대기 창이나 수집 창이 뜨면 그 창만 캡처해 아래에 보여 주고, 화면을 누르면
+  // ---- 확인 창·수집 창 원격 손 (사람이 다른 PC에서 직접 누름) ----
+  // 확인 대기 창이나 수집 창이 뜨면 그 창만 캡처해 아래에 보여 주고, 화면을 누르면
   // 수집 PC의 그 창 안 같은 지점에 진짜 클릭이 들어간다(자동 통과·자동 진행이 아니라
-  // 사람이 원격에서 누르는 조작이고, 대상은 보안창과 표식 남긴 수집 창뿐).
+  // 사람이 원격에서 직접 누르는 조작이고, 대상은 확인 창과 표식 남긴 수집 창뿐).
   const CAP_INSTR = '초록 체크 네모를 누른 뒤, 파란 "확인" 버튼을 누르세요. 누른 곳이 수집 PC에서 실제로 눌립니다.';
   const COLLECT_INSTR = '생수 상품을 눌러 들어가거나, "첫 상품 열기 →"·"다음 상품 →"을 누르세요. 누른 곳이 수집 PC에서 실제로 눌립니다.';
   let capActive = false, capTimer = null, capBusy = false, capShooting = false, capPresent = false, capKind = "";
@@ -496,7 +496,7 @@
     if (!capActive || capBusy || capShooting) return;
     capShooting = true;
     try {
-      const res = await call("/api/captcha/shot");
+      const res = await call("/api/hand/shot");
       if (!res.ok) return;
       const d = await res.json();
       const img = $("capImg");
@@ -514,7 +514,7 @@
         img.dataset.present = "";
         capPresent = false;
         capKind = "";
-        if (!capBusy) setHint("수집/보안 창을 찾는 중... 수집 PC 크롬에 그 창이 떠 있어야 합니다.", "");
+        if (!capBusy) setHint("수집/확인 창을 찾는 중... 수집 PC 크롬에 그 창이 떠 있어야 합니다.", "");
       }
     } catch (e) {} finally { capShooting = false; }
   }
@@ -527,7 +527,7 @@
     capBusy = true;
     setHint("누른 곳으로 클릭 보내는 중...", "");
     try {
-      const res = await call("/api/captcha/click", {
+      const res = await call("/api/hand/tap", {
         method: "POST",
         headers: { "x-mpc": "1", "Content-Type": "application/json" },
         body: JSON.stringify({ x: rx, y: ry })
